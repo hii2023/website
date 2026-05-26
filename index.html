@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ColorPlay — Theme Sandbox</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&family=Raleway:wght@400;500;600;700&family=Nunito:wght@400;500;600;700&family=Lora:ital,wght@0,400;0,600;1,400&family=Playfair+Display:wght@400;600;700&display=swap" rel="stylesheet"/>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { height: 100%; overflow: hidden; }
+    body { font-family: 'Space Grotesk', sans-serif; background: #080b12; color: #f1f5f9; }
+
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+
+    input[type="color"] { -webkit-appearance: none; border: none; padding: 0; cursor: pointer; border-radius: 7px; width: 28px; height: 28px; }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+    input[type="color"]::-webkit-color-swatch { border: none; border-radius: 6px; }
+
+    input[type="range"] { -webkit-appearance: none; height: 4px; border-radius: 2px; background: #1e293b; outline: none; cursor: pointer; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #818cf8; cursor: pointer; border: 2px solid #0f172a; }
+
+    select { appearance: none; -webkit-appearance: none; }
+
+    @keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+    .fade-up { animation: fadeUp 0.25s ease-out; }
+    .pulsing { animation: pulse 2s infinite; }
+
+    #preview-wrap * { transition: background-color 0.28s ease, color 0.28s ease, border-color 0.28s ease, box-shadow 0.28s ease; }
+
+    .cb-protanopia   { filter: url(#f-prot); }
+    .cb-deuteranopia { filter: url(#f-deut); }
+    .cb-tritanopia   { filter: url(#f-trit); }
+    .cb-achromatopsia{ filter: grayscale(1); }
+
+    .sidebar-tab { transition: all .18s; }
+    .sidebar-tab.active { background: rgba(99,102,241,.14); color: #a5b4fc; }
+    .sidebar-tab:not(.active):hover { color: #94a3b8; }
+
+    .preset-btn:hover { border-color: #334155 !important; background: #1e293b !important; }
+    .feature-card:hover { transform: translateY(-2px); box-shadow: 0 12px 40px rgba(0,0,0,.12); }
+    .feature-card { transition: all .2s ease; }
+    button.export-fmt.active-fmt { background: rgba(99,102,241,.12) !important; border-color: rgba(99,102,241,.45) !important; color: #a5b4fc !important; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<!-- Color blindness SVG filters -->
+<svg style="position:absolute;width:0;height:0" aria-hidden="true">
+  <defs>
+    <filter id="f-prot"><feColorMatrix type="matrix" values="0.567 0.433 0 0 0  0.558 0.442 0 0 0  0 0.242 0.758 0 0  0 0 0 1 0"/></filter>
+    <filter id="f-deut"><feColorMatrix type="matrix" values="0.625 0.375 0 0 0  0.7 0.3 0 0 0  0 0.3 0.7 0 0  0 0 0 1 0"/></filter>
+    <filter id="f-trit"><feColorMatrix type="matrix" values="0.95 0.05 0 0 0  0 0.433 0.567 0 0  0 0.475 0.525 0 0  0 0 0 1 0"/></filter>
+  </defs>
+</svg>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+// ─── UTILS ──────────────────────────────────────────────────────────────────
+
+function hexToRgb(hex) {
+  const h = hex.replace('#','');
+  return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+}
+function lum(r,g,b) {
+  return [r,g,b].reduce((s,c,i)=>{
+    const v=c/255; return s+([0.2126,0.7152,0.0722][i])*(v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4));
+  },0);
+}
+function contrast(a,b) {
+  try { const [r1,g1,b1]=hexToRgb(a),[r2,g2,b2]=hexToRgb(b);
+    const l1=lum(r1,g1,b1),l2=lum(r2,g2,b2);
+    return +((Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05)).toFixed(2);
+  } catch { return 1; }
+}
+function wcag(ratio, large=false) {
+  if (large) return ratio>=4.5?'AAA':ratio>=3?'AA':'Fail';
+  return ratio>=7?'AAA':ratio>=4.5?'AA':ratio>=3?'AA*':'Fail';
+}
+function ratingCol(r) { return r==='AAA'?'#4ade80':r==='AA'?'#86efac':r==='AA*'?'#fde047':'#f87171'; }
+
+function hexToHsl(hex) {
+  let [r,g,b]=hexToRgb(hex).map(v=>v/255);
+  const max=Math.max(r,g,b),min=Math.min(r,g,b);
+  let h,s,l=(max+min)/2;
+  if(max===min){h=s=0;}else{
+    const d=max-min; s=l>.5?d/(2-max-min):d/(max+min);
+    switch(max){case r:h=(g-b)/d+(g<b?6:0);break;case g:h=(b-r)/d+2;break;default:h=(r-g)/d+4;}
+    h/=6;
+  }
+  return [Math.round(h*360),Math.round(s*100),Math.round(l*100)];
+}
+
+function applyVars(t) {
+  const r=document.documentElement.style;
+  r.setProperty('--cp-pri',t.primary);
+  r.setProperty('--cp-sec',t.secondary);
+  r.setProperty('--cp-acc',t.accent);
+  r.setProperty('--cp-bg',t.background);
+  r.setProperty('--cp-sur',t.surface);
+  r.setProperty('--cp-bor',t.border);
+  r.setProperty('--cp-t1',t.textPrimary);
+  r.setProperty('--cp-t2',t.textSecondary);
+  r.setProperty('--cp-ok',t.success);
+  r.setProperty('--cp-warn',t.warning);
+  r.setProperty('--cp-err',t.error);
+  r.setProperty('--cp-rad',t.radius+'px');
+}
+
+// ─── DATA ────────────────────────────────────────────────────────────────────
+
+const FONTS = ['Inter','Space Grotesk','DM Sans','Outfit','Plus Jakarta Sans','Poppins','Raleway','Nunito','Lora','Playfair Display'];
+
+const PRESETS = {
+  'Default':  { primary:'#6366f1',secondary:'#4f46e5',accent:'#06b6d4',background:'#ffffff',surface:'#f8fafc',border:'#e2e8f0',textPrimary:'#0f172a',textSecondary:'#64748b',success:'#22c55e',warning:'#f59e0b',error:'#ef4444',font:'Inter',radius:8 },
+  'Midnight': { primary:'#a855f7',secondary:'#9333ea',accent:'#22d3ee',background:'#09090b',surface:'#18181b',border:'#27272a',textPrimary:'#fafafa',textSecondary:'#a1a1aa',success:'#4ade80',warning:'#facc15',error:'#f87171',font:'Space Grotesk',radius:10 },
+  'Ocean':    { primary:'#0284c7',secondary:'#0369a1',accent:'#06d6a0',background:'#f0f9ff',surface:'#ffffff',border:'#bae6fd',textPrimary:'#0c4a6e',textSecondary:'#0369a1',success:'#22c55e',warning:'#f59e0b',error:'#ef4444',font:'DM Sans',radius:12 },
+  'Forest':   { primary:'#16a34a',secondary:'#15803d',accent:'#84cc16',background:'#f0fdf4',surface:'#ffffff',border:'#bbf7d0',textPrimary:'#14532d',textSecondary:'#166534',success:'#22c55e',warning:'#f59e0b',error:'#ef4444',font:'Outfit',radius:8 },
+  'Sunset':   { primary:'#f97316',secondary:'#ea580c',accent:'#f43f5e',background:'#fff7ed',surface:'#ffffff',border:'#fed7aa',textPrimary:'#431407',textSecondary:'#9a3412',success:'#22c55e',warning:'#eab308',error:'#dc2626',font:'Plus Jakarta Sans',radius:16 },
+  'Rose':     { primary:'#e11d48',secondary:'#be123c',accent:'#f472b6',background:'#fff1f2',surface:'#ffffff',border:'#fecdd3',textPrimary:'#4c0519',textSecondary:'#9f1239',success:'#22c55e',warning:'#f59e0b',error:'#dc2626',font:'Poppins',radius:20 },
+  'Slate':    { primary:'#475569',secondary:'#334155',accent:'#38bdf8',background:'#f8fafc',surface:'#ffffff',border:'#e2e8f0',textPrimary:'#0f172a',textSecondary:'#475569',success:'#22c55e',warning:'#f59e0b',error:'#ef4444',font:'Raleway',radius:6 },
+  'Neon':     { primary:'#22d3ee',secondary:'#06b6d4',accent:'#f0abfc',background:'#030712',surface:'#0f172a',border:'#1e293b',textPrimary:'#f8fafc',textSecondary:'#94a3b8',success:'#4ade80',warning:'#fbbf24',error:'#fb7185',font:'Nunito',radius:14 },
+};
+
+const IMAGE_THEMES = {
+  'Abstract':  'linear-gradient(135deg,#667eea 0%,#764ba2 100%)',
+  'Ocean':     'linear-gradient(135deg,#0077b6 0%,#00b4d8 55%,#90e0ef 100%)',
+  'Forest':    'linear-gradient(135deg,#134e4a 0%,#15803d 55%,#84cc16 100%)',
+  'Sunset':    'linear-gradient(135deg,#f97316 0%,#e11d48 55%,#7c3aed 100%)',
+  'Aurora':    'linear-gradient(135deg,#06b6d4 0%,#8b5cf6 55%,#ec4899 100%)',
+  'Desert':    'linear-gradient(135deg,#92400e 0%,#f59e0b 55%,#fcd34d 100%)',
+  'Night Sky': 'linear-gradient(135deg,#020617 0%,#1e1b4b 55%,#4c1d95 100%)',
+  'Cherry':    'linear-gradient(135deg,#fda4af 0%,#fb7185 55%,#e11d48 100%)',
+  'Monochrome':'linear-gradient(135deg,#1e293b 0%,#475569 55%,#94a3b8 100%)',
+};
+
+const AI_PALETTES = [
+  {name:'Electric Violet',primary:'#7c3aed',secondary:'#5b21b6',accent:'#06b6d4',background:'#faf5ff',surface:'#ffffff',border:'#e9d5ff',textPrimary:'#1e1b4b',textSecondary:'#6d28d9',success:'#10b981',warning:'#f59e0b',error:'#ef4444'},
+  {name:'Deep Teal',primary:'#0d9488',secondary:'#0f766e',accent:'#f97316',background:'#f0fdfa',surface:'#ffffff',border:'#99f6e4',textPrimary:'#042f2e',textSecondary:'#0f766e',success:'#22c55e',warning:'#f59e0b',error:'#ef4444'},
+  {name:'Noir Mode',primary:'#e2e8f0',secondary:'#94a3b8',accent:'#f472b6',background:'#020617',surface:'#0f172a',border:'#1e293b',textPrimary:'#f8fafc',textSecondary:'#94a3b8',success:'#4ade80',warning:'#fbbf24',error:'#fb7185'},
+  {name:'Lemon Lime',primary:'#65a30d',secondary:'#4d7c0f',accent:'#eab308',background:'#fefce8',surface:'#ffffff',border:'#fef08a',textPrimary:'#1a2e05',textSecondary:'#3f6212',success:'#22c55e',warning:'#f59e0b',error:'#ef4444'},
+  {name:'Coral Blaze',primary:'#f43f5e',secondary:'#e11d48',accent:'#f97316',background:'#fff1f2',surface:'#ffffff',border:'#fecdd3',textPrimary:'#4c0519',textSecondary:'#be123c',success:'#22c55e',warning:'#eab308',error:'#dc2626'},
+  {name:'Sapphire',primary:'#2563eb',secondary:'#1d4ed8',accent:'#7c3aed',background:'#eff6ff',surface:'#ffffff',border:'#bfdbfe',textPrimary:'#1e3a8a',textSecondary:'#1d4ed8',success:'#22c55e',warning:'#f59e0b',error:'#ef4444'},
+  {name:'Nordic Fog',primary:'#64748b',secondary:'#475569',accent:'#06b6d4',background:'#f8fafc',surface:'#ffffff',border:'#e2e8f0',textPrimary:'#0f172a',textSecondary:'#475569',success:'#22c55e',warning:'#f59e0b',error:'#ef4444'},
+  {name:'Obsidian',primary:'#a78bfa',secondary:'#8b5cf6',accent:'#34d399',background:'#0a0a0f',surface:'#111118',border:'#1e1e2e',textPrimary:'#e2e8f0',textSecondary:'#94a3b8',success:'#4ade80',warning:'#fbbf24',error:'#fb7185'},
+];
+
+// ─── COMPONENTS ──────────────────────────────────────────────────────────────
+
+function ColorSwatch({ label, colorKey, value, onChange }) {
+  return (
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 0',borderBottom:'1px solid #111827'}}>
+      <span style={{fontSize:11,color:'#94a3b8'}}>{label}</span>
+      <div style={{display:'flex',alignItems:'center',gap:7}}>
+        <span style={{fontSize:10,color:'#475569',fontFamily:'monospace',letterSpacing:'.04em'}}>{value.toUpperCase()}</span>
+        <input type="color" value={value}
+          onChange={e=>onChange(colorKey,e.target.value)}
+          style={{border:'2px solid #1e293b',borderRadius:7,cursor:'pointer'}}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ─── LEFT SIDEBAR ─────────────────────────────────────────────────────────────
+
+function LeftSidebar({ theme, setTheme, colorBlind, setColorBlind, savedThemes, setSavedThemes, showToast }) {
+  const [tab, setTab] = useState('colors');
+  const [exportFmt, setExportFmt] = useState(null);
+
+  const colorFields = [
+    {label:'Primary',key:'primary'},{label:'Secondary',key:'secondary'},{label:'Accent',key:'accent'},
+    {label:'Background',key:'background'},{label:'Surface / Card',key:'surface'},{label:'Border',key:'border'},
+    {label:'Text Primary',key:'textPrimary'},{label:'Text Secondary',key:'textSecondary'},
+    {label:'Success',key:'success'},{label:'Warning',key:'warning'},{label:'Error',key:'error'},
+  ];
+
+  function updateColor(key, val) {
+    setTheme(prev => { const n={...prev,[key]:val}; applyVars(n); return n; });
+  }
+
+  function applyPreset(name) {
+    const p={...PRESETS[name]};
+    setTheme(p); applyVars(p);
+    showToast(`Applied "${name}"`);
+  }
+
+  function generatePalette() {
+    const p=AI_PALETTES[Math.floor(Math.random()*AI_PALETTES.length)];
+    const n={...theme,...p};
+    setTheme(n); applyVars(n);
+    showToast(`Generated "${p.name}" ✦`);
+  }
+
+  function saveTheme() {
+    const name=`Theme ${savedThemes.length+1}`;
+    setSavedThemes(prev=>[...prev,{name,...theme}]);
+    showToast(`Saved as "${name}"`);
+  }
+
+  function getExport() {
+    if(exportFmt==='css') return `:root {\n  --primary: ${theme.primary};\n  --secondary: ${theme.secondary};\n  --accent: ${theme.accent};\n  --background: ${theme.background};\n  --surface: ${theme.surface};\n  --border: ${theme.border};\n  --text-primary: ${theme.textPrimary};\n  --text-secondary: ${theme.textSecondary};\n  --success: ${theme.success};\n  --warning: ${theme.warning};\n  --error: ${theme.error};\n  --radius: ${theme.radius}px;\n  --font: '${theme.font}', sans-serif;\n}`;
+    if(exportFmt==='tailwind') return `// tailwind.config.js\nmodule.exports = {\n  theme: { extend: {\n    colors: {\n      primary: '${theme.primary}',\n      secondary: '${theme.secondary}',\n      accent: '${theme.accent}',\n      surface: '${theme.surface}',\n      success: '${theme.success}',\n      warning: '${theme.warning}',\n      error: '${theme.error}',\n    },\n    borderRadius: { theme: '${theme.radius}px' },\n    fontFamily: { theme: ['${theme.font}', 'sans-serif'] },\n  }}\n}`;
+    if(exportFmt==='json') return JSON.stringify({colors:{primary:theme.primary,secondary:theme.secondary,accent:theme.accent,background:theme.background,surface:theme.surface,border:theme.border,textPrimary:theme.textPrimary,textSecondary:theme.textSecondary,success:theme.success,warning:theme.warning,error:theme.error},typography:{font:theme.font},layout:{borderRadius:theme.radius}},null,2);
+    return '';
+  }
+
+  return (
+    <div style={{width:248,flexShrink:0,background:'#0b0e17',borderRight:'1px solid #111827',display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
+      {/* Logo */}
+      <div style={{padding:'14px 16px',borderBottom:'1px solid #111827',display:'flex',alignItems:'center',gap:9,flexShrink:0}}>
+        <div style={{width:30,height:30,borderRadius:9,background:'linear-gradient(135deg,#6366f1,#06b6d4)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+          <svg width="15" height="15" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="white"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12" stroke="white" strokeWidth="2" strokeLinecap="round"/></svg>
+        </div>
+        <div>
+          <div style={{fontSize:14,fontWeight:700,color:'#f1f5f9',lineHeight:1}}>ColorPlay</div>
+          <div style={{fontSize:10,color:'#334155',marginTop:2}}>Theme Sandbox v2</div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div style={{display:'flex',gap:2,padding:'8px 10px 0',borderBottom:'1px solid #111827',flexShrink:0}}>
+        {['colors','theme','export'].map(t=>(
+          <button key={t} onClick={()=>setTab(t)}
+            className={`sidebar-tab${tab===t?' active':''}`}
+            style={{flex:1,padding:'6px 4px',fontSize:11,fontWeight:500,borderRadius:'6px 6px 0 0',border:'none',background:'transparent',color:tab===t?'#a5b4fc':'#334155',cursor:'pointer',fontFamily:"'Space Grotesk',sans-serif",textTransform:'capitalize'}}>
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {/* Scrollable content */}
+      <div style={{flex:1,overflowY:'auto',padding:'10px 12px'}}>
+
+        {/* COLORS */}
+        {tab==='colors'&&<>
+          <button onClick={generatePalette} style={{width:'100%',padding:'9px',borderRadius:9,border:'none',background:'linear-gradient(135deg,#6366f1 0%,#8b5cf6 55%,#06b6d4 100%)',color:'#fff',fontSize:12,fontWeight:700,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',gap:6,marginBottom:10,fontFamily:"'Space Grotesk',sans-serif"}}>
+            <svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+            Generate AI Palette
+          </button>
+          {colorFields.map(({label,key})=>(
+            <ColorSwatch key={key} label={label} colorKey={key} value={theme[key]} onChange={updateColor}/>
+          ))}
+        </>}
+
+        {/* THEME */}
+        {tab==='theme'&&<>
+          {/* Presets */}
+          <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#334155',marginBottom:8,marginTop:4}}>Preset Themes</div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginBottom:16}}>
+            {Object.entries(PRESETS).map(([name,p])=>(
+              <button key={name} onClick={()=>applyPreset(name)} className="preset-btn"
+                style={{display:'flex',alignItems:'center',gap:7,padding:'7px 9px',borderRadius:8,border:'1px solid #1e293b',background:'transparent',color:'#94a3b8',fontSize:11,cursor:'pointer',fontFamily:"'Space Grotesk',sans-serif",textAlign:'left',transition:'all .15s'}}>
+                <div style={{width:18,height:18,borderRadius:'50%',background:p.primary,flexShrink:0,border:'2px solid rgba(255,255,255,.1)'}}/>
+                <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{name}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Font */}
+          <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#334155',marginBottom:8}}>Font Family</div>
+          <div style={{position:'relative',marginBottom:16}}>
+            <select value={theme.font} onChange={e=>{const n={...theme,font:e.target.value};setTheme(n);applyVars(n);}}
+              style={{width:'100%',background:'#111827',border:'1px solid #1e293b',borderRadius:8,padding:'8px 12px',fontSize:12,color:'#e2e8f0',cursor:'pointer',outline:'none',fontFamily:`'${theme.font}',sans-serif`}}>
+              {FONTS.map(f=><option key={f} value={f} style={{fontFamily:f}}>{f}</option>)}
+            </select>
+            <div style={{position:'absolute',right:10,top:'50%',transform:'translateY(-50%)',pointerEvents:'none',color:'#475569'}}>▾</div>
+          </div>
+
+          {/* Radius */}
+          <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#334155',marginBottom:8,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+            <span>Border Radius</span><span style={{fontFamily:'monospace',fontSize:10,color:'#64748b'}}>{theme.radius}px</span>
+          </div>
+          <input type="range" min="0" max="24" step="2" value={theme.radius}
+            onChange={e=>{const n={...theme,radius:+e.target.value};setTheme(n);applyVars(n);}}
+            style={{width:'100%',marginBottom:4}}/>
+          <div style={{display:'flex',justifyContent:'space-between',fontSize:9,color:'#334155',marginBottom:16}}>
+            <span>Sharp</span><span>Soft</span><span>Pill</span>
+          </div>
+
+          {/* Color blindness */}
+          <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#334155',marginBottom:8}}>Simulate Color Blindness</div>
+          <div style={{display:'flex',flexDirection:'column',gap:4,marginBottom:16}}>
+            {['Normal','Protanopia','Deuteranopia','Tritanopia','Achromatopsia'].map(m=>{
+              const val=m==='Normal'?null:m.toLowerCase();
+              const active=colorBlind===val;
+              return (
+                <button key={m} onClick={()=>setColorBlind(val)}
+                  style={{padding:'7px 10px',borderRadius:7,border:`1px solid ${active?'rgba(99,102,241,.4)':'#1e293b'}`,background:active?'rgba(99,102,241,.1)':'transparent',color:active?'#a5b4fc':'#64748b',fontSize:11,cursor:'pointer',textAlign:'left',fontFamily:"'Space Grotesk',sans-serif",transition:'all .15s'}}>
+                  {m}{m!=='Normal'&&<span style={{fontSize:9,color:'#334155',marginLeft:6}}>vision</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Save */}
+          <button onClick={saveTheme}
+            style={{width:'100%',padding:'8px',borderRadius:8,border:'1px solid #1e293b',background:'transparent',color:'#64748b',fontSize:11,cursor:'pointer',fontFamily:"'Space Grotesk',sans-serif",marginBottom:12,transition:'all .15s'}}
+            onMouseEnter={e=>{e.target.style.borderColor='#334155';e.target.style.color='#94a3b8';}}
+            onMouseLeave={e=>{e.target.style.borderColor='#1e293b';e.target.style.color='#64748b';}}>
+            ↓ Save Current Theme
+          </button>
+
+          {savedThemes.length>0&&<>
+            <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#334155',marginBottom:8}}>Saved</div>
+            {savedThemes.map((st,i)=>(
+              <button key={i} onClick={()=>{const t={...st};delete t.name;setTheme(t);applyVars(t);}}
+                style={{display:'flex',alignItems:'center',gap:8,width:'100%',padding:'6px 8px',borderRadius:7,border:'none',background:'transparent',color:'#64748b',fontSize:11,cursor:'pointer',fontFamily:"'Space Grotesk',sans-serif",marginBottom:4,textAlign:'left'}}>
+                <div style={{width:14,height:14,borderRadius:'50%',background:st.primary,flexShrink:0}}/>
+                {st.name}
+              </button>
+            ))}
+          </>}
+        </>}
+
+        {/* EXPORT */}
+        {tab==='export'&&<>
+          <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#334155',marginBottom:10,marginTop:4}}>Export Format</div>
+          {[['css','CSS Variables'],['tailwind','Tailwind Config'],['json','JSON Object']].map(([fmt,label])=>(
+            <button key={fmt} onClick={()=>setExportFmt(exportFmt===fmt?null:fmt)}
+              className={`export-fmt${exportFmt===fmt?' active-fmt':''}`}
+              style={{width:'100%',padding:'9px',borderRadius:8,border:'1px solid #1e293b',background:'transparent',color:'#64748b',fontSize:11,cursor:'pointer',fontFamily:"'Space Grotesk',sans-serif",marginBottom:6,textAlign:'left',transition:'all .15s'}}>
+              {label}
+            </button>
+          ))}
+          {exportFmt&&<>
+            <pre style={{background:'#0f172a',border:'1px solid #1e293b',borderRadius:8,padding:12,fontSize:9.5,color:'#94a3b8',overflowX:'auto',whiteSpace:'pre-wrap',fontFamily:'monospace',lineHeight:1.7,marginTop:8,maxHeight:260,overflowY:'auto'}}>
+              {getExport()}
+            </pre>
+            <button onClick={()=>{navigator.clipboard.writeText(getExport());showToast('Copied!');}}
+              style={{width:'100%',marginTop:8,padding:'9px',borderRadius:8,border:'none',background:'linear-gradient(135deg,#6366f1,#8b5cf6)',color:'#fff',fontSize:11,fontWeight:700,cursor:'pointer',fontFamily:"'Space Grotesk',sans-serif"}}>
+              Copy to Clipboard
+            </button>
+          </>}
+        </>}
+
+      </div>
+    </div>
+  );
+}
+
+// ─── PREVIEW PANE ─────────────────────────────────────────────────────────────
+
+function PreviewPane({ theme: T, colorBlind, imageTheme, setImageTheme }) {
+  const rad = T.radius;
+  const ff  = `'${T.font}',sans-serif`;
+
+  const card    = { background:T.surface, border:`1px solid ${T.border}`, borderRadius:rad, color:T.textPrimary };
+  const btnP    = { display:'inline-block',background:T.primary,color:'#fff',borderRadius:rad,fontFamily:ff,fontSize:14,fontWeight:600,padding:'10px 22px',border:'none',cursor:'pointer',lineHeight:1 };
+  const btnO    = { display:'inline-block',background:'transparent',color:T.primary,borderRadius:rad,fontFamily:ff,fontSize:14,fontWeight:600,padding:'10px 22px',border:`1.5px solid ${T.primary}`,cursor:'pointer',lineHeight:1 };
+  const inputS  = { background:T.surface,border:`1.5px solid ${T.border}`,borderRadius:rad,color:T.textPrimary,fontFamily:ff,fontSize:14,padding:'10px 14px',outline:'none',width:'100%' };
+  const labelS  = { fontFamily:ff,fontSize:13,fontWeight:500,color:T.textSecondary,display:'block',marginBottom:6 };
+  const h1      = s=>({ fontFamily:ff,fontWeight:700,color:T.textPrimary,fontSize:s,lineHeight:1.15 });
+  const body    = { fontFamily:ff,color:T.textSecondary,fontSize:15,lineHeight:1.65 };
+  const sec     = { padding:'52px 40px',background:T.background };
+  const secAlt  = { padding:'52px 40px',background:T.surface };
+  const cbCls   = colorBlind?`cb-${colorBlind}`:'';
+
+  return (
+    <div id="preview-wrap" className={cbCls} style={{flex:1,overflowY:'auto',background:T.background,fontFamily:ff}}>
+
+      {/* NAVBAR */}
+      <nav style={{background:T.surface,borderBottom:`1px solid ${T.border}`,padding:'0 36px',position:'sticky',top:0,zIndex:40}}>
+        <div style={{display:'flex',alignItems:'center',height:62,gap:36}}>
+          <div style={{display:'flex',alignItems:'center',gap:8,flexShrink:0}}>
+            <div style={{width:28,height:28,borderRadius:8,background:T.primary,display:'flex',alignItems:'center',justifyContent:'center'}}>
+              <svg width="14" height="14" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="white"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" stroke="white" strokeWidth="2" strokeLinecap="round"/></svg>
+            </div>
+            <span style={{fontFamily:ff,fontWeight:700,fontSize:16,color:T.textPrimary}}>Prism</span>
+          </div>
+          <div style={{display:'flex',gap:28,flex:1}}>
+            {['Product','Pricing','Docs','Blog'].map(l=>(
+              <span key={l} style={{fontFamily:ff,fontSize:14,color:T.textSecondary,cursor:'pointer'}}>{l}</span>
+            ))}
+          </div>
+          <div style={{display:'flex',gap:12,alignItems:'center',flexShrink:0}}>
+            <span style={{fontFamily:ff,fontSize:14,color:T.textSecondary,cursor:'pointer'}}>Log in</span>
+            <span style={{...btnP,padding:'8px 16px',fontSize:13,borderRadius:Math.max(rad-2,4)}}>Get Started →</span>
+          </div>
+        </div>
+      </nav>
+
+      {/* HERO */}
+      <section style={{...sec,paddingTop:80,paddingBottom:80}}>
+        <div style={{display:'inline-flex',alignItems:'center',gap:6,background:`${T.primary}18`,border:`1px solid ${T.primary}40`,borderRadius:999,padding:'5px 14px',marginBottom:24}}>
+          <div style={{width:6,height:6,borderRadius:'50%',background:T.primary}}/>
+          <span style={{fontFamily:ff,fontSize:12,color:T.primary,fontWeight:500}}>Now with AI-powered design tokens</span>
+        </div>
+        <h1 style={{...h1('52px'),marginBottom:22,maxWidth:680}}>
+          Design beautiful<br/>
+          <span style={{color:T.primary}}>products</span> that scale
+        </h1>
+        <p style={{...body,fontSize:19,marginBottom:36,maxWidth:520}}>
+          The all-in-one platform for design systems. Build consistent, accessible UI in half the time.
+        </p>
+        <div style={{display:'flex',gap:14,flexWrap:'wrap',marginBottom:52}}>
+          <span style={btnP}>Start for free →</span>
+          <span style={btnO}>Watch the demo</span>
+        </div>
+        <div style={{display:'flex',gap:44}}>
+          {[['12k+','Designers'],['800+','Components'],['99.9%','Uptime']].map(([n,l])=>(
+            <div key={l}>
+              <div style={{fontFamily:ff,fontSize:28,fontWeight:800,color:T.primary,lineHeight:1}}>{n}</div>
+              <div style={{fontFamily:ff,fontSize:12,color:T.textSecondary,marginTop:4}}>{l}</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* FEATURES */}
+      <section style={secAlt}>
+        <div style={{textAlign:'center',marginBottom:44}}>
+          <h2 style={{...h1('34px'),marginBottom:12}}>Everything your team needs</h2>
+          <p style={{...body,fontSize:16}}>Powerful tools, designed for scale</p>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:20}}>
+          {[
+            {title:'Design Tokens',desc:'Manage your entire design language from one place. Push updates to every component instantly.',path:'M9.53 16.122a3 3 0 00-5.78 1.128 2.25 2.25 0 01-2.4 2.245 4.5 4.5 0 008.4-2.245c0-.399-.078-.78-.22-1.128zm0 0a15.998 15.998 0 003.388-1.62m-5.043-.025a15.994 15.994 0 011.622-3.395m3.42 3.42a15.995 15.995 0 004.764-4.648l3.876-5.814a1.151 1.151 0 00-1.597-1.597L14.146 6.32a15.996 15.996 0 00-4.649 4.763m3.42 3.42a6.776 6.776 0 00-3.42-3.42'},
+            {title:'Component Library',desc:'500+ production-ready components. Accessible by default, fully customizable, easy to integrate.',path:'M2.25 7.125C2.25 6.504 2.754 6 3.375 6h6c.621 0 1.125.504 1.125 1.125v3.75c0 .621-.504 1.125-1.125 1.125h-6a1.125 1.125 0 01-1.125-1.125v-3.75zM14.25 8.625c0-.621.504-1.125 1.125-1.125h5.25c.621 0 1.125.504 1.125 1.125v8.25c0 .621-.504 1.125-1.125 1.125h-5.25a1.125 1.125 0 01-1.125-1.125v-8.25zM3.75 16.125c0-.621.504-1.125 1.125-1.125h5.25c.621 0 1.125.504 1.125 1.125v2.25c0 .621-.504 1.125-1.125 1.125h-5.25a1.125 1.125 0 01-1.125-1.125v-2.25z'},
+            {title:'Theme Studio',desc:'Build and preview complete design themes in real-time. Export to CSS, Tailwind, or JSON instantly.',path:'M4.098 19.902a3.75 3.75 0 005.304 0l6.401-6.402M6.75 21A3.75 3.75 0 013 17.25V4.125C3 3.504 3.504 3 4.125 3h5.25c.621 0 1.125.504 1.125 1.125v4.072M6.75 21a3.75 3.75 0 003.75-3.75V8.197M6.75 21h13.125c.621 0 1.125-.504 1.125-1.125v-5.25c0-.621-.504-1.125-1.125-1.125h-4.072M10.5 8.197l2.88-2.88c.438-.439 1.15-.439 1.59 0l3.712 3.713c.44.44.44 1.152 0 1.59l-2.879 2.88M6.75 17.25h.008v.008H6.75v-.008z'},
+          ].map(({title,desc,path})=>(
+            <div key={title} className="feature-card" style={{...card,padding:28,cursor:'pointer'}}>
+              <div style={{width:44,height:44,borderRadius:rad,background:`${T.primary}15`,display:'flex',alignItems:'center',justifyContent:'center',marginBottom:16}}>
+                <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke={T.primary} strokeWidth="1.5"><path strokeLinecap="round" strokeLinejoin="round" d={path}/></svg>
+              </div>
+              <h3 style={{fontFamily:ff,fontSize:16,fontWeight:600,color:T.textPrimary,marginBottom:8}}>{title}</h3>
+              <p style={{...body,fontSize:14}}>{desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* IMAGE / VISUAL THEMES SECTION */}
+      <section style={{...sec}}>
+        <div style={{textAlign:'center',marginBottom:28}}>
+          <h2 style={{...h1('28px'),marginBottom:10}}>Visual Image Themes</h2>
+          <p style={{...body,fontSize:14}}>Select a scene to preview how your palette adapts to visual contexts</p>
+        </div>
+        {/* Theme pills */}
+        <div style={{display:'flex',gap:7,flexWrap:'wrap',justifyContent:'center',marginBottom:24}}>
+          {Object.keys(IMAGE_THEMES).map(name=>{
+            const active=imageTheme===name;
+            return (
+              <button key={name} onClick={()=>setImageTheme(name)}
+                style={{padding:'6px 15px',borderRadius:999,fontSize:12,fontWeight:500,fontFamily:ff,border:`1.5px solid ${active?T.primary:T.border}`,background:active?T.primary:'transparent',color:active?'#fff':T.textSecondary,cursor:'pointer',transition:'all .2s'}}>
+                {name}
+              </button>
+            );
+          })}
+        </div>
+        {/* Image canvas */}
+        <div style={{borderRadius:(rad*1.5)+'px',overflow:'hidden',border:`1px solid ${T.border}`,position:'relative',height:280,background:IMAGE_THEMES[imageTheme],transition:'background 0.6s ease'}}>
+          {/* Overlay content */}
+          <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center'}}>
+            <div style={{background:'rgba(0,0,0,.38)',backdropFilter:'blur(12px)',borderRadius:rad+'px',padding:'22px 36px',textAlign:'center',border:'1px solid rgba(255,255,255,.14)'}}>
+              <div style={{fontFamily:ff,fontSize:24,fontWeight:700,color:'#fff',marginBottom:6}}>{imageTheme} Theme</div>
+              <div style={{fontFamily:ff,fontSize:13,color:'rgba(255,255,255,.7)',marginBottom:18}}>See how your brand palette pairs with real visuals</div>
+              <div style={{display:'flex',gap:10,justifyContent:'center',alignItems:'center',marginBottom:16}}>
+                {[T.primary,T.secondary,T.accent,T.success].map((c,i)=>(
+                  <div key={i} title={c} style={{width:26,height:26,borderRadius:'50%',background:c,border:'2.5px solid rgba(255,255,255,.35)',boxShadow:'0 2px 8px rgba(0,0,0,.3)'}}/>
+                ))}
+              </div>
+              <div style={{display:'flex',gap:10,justifyContent:'center'}}>
+                <span style={{...btnP,padding:'8px 18px',fontSize:13}}>Explore</span>
+                <span style={{padding:'8px 18px',borderRadius:rad,fontSize:13,fontWeight:600,background:'rgba(255,255,255,.15)',color:'#fff',border:'1px solid rgba(255,255,255,.25)',fontFamily:ff,cursor:'pointer'}}>Learn more</span>
+              </div>
+            </div>
+          </div>
+          {/* Top-left badge */}
+          <div style={{position:'absolute',top:14,left:14,background:'rgba(0,0,0,.45)',backdropFilter:'blur(8px)',borderRadius:rad+'px',padding:'8px 12px',border:'1px solid rgba(255,255,255,.15)'}}>
+            <div style={{fontFamily:ff,fontSize:10,color:'rgba(255,255,255,.6)',marginBottom:2}}>Gallery</div>
+            <div style={{fontFamily:ff,fontSize:18,fontWeight:700,color:'#fff'}}>256 scenes</div>
+          </div>
+          {/* Bottom-right badge */}
+          <div style={{position:'absolute',bottom:14,right:14,background:'rgba(0,0,0,.5)',backdropFilter:'blur(8px)',borderRadius:rad+'px',padding:'10px 14px',border:'1px solid rgba(255,255,255,.12)'}}>
+            <div style={{fontFamily:ff,fontSize:10,color:'rgba(255,255,255,.5)',marginBottom:6}}>Active Palette</div>
+            <div style={{display:'flex',gap:5}}>
+              {[T.primary,T.secondary,T.accent,T.success,T.warning,T.error].map((c,i)=>(
+                <div key={i} style={{width:18,height:18,borderRadius:4,background:c}}/>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* DASHBOARD PREVIEW */}
+      <section style={secAlt}>
+        <h2 style={{...h1('28px'),marginBottom:24}}>Analytics Dashboard</h2>
+        <div style={{...card,overflow:'hidden',padding:0}}>
+          {/* Tabs */}
+          <div style={{display:'flex',alignItems:'center',padding:'0 20px',borderBottom:`1px solid ${T.border}`,background:T.surface,justifyContent:'space-between'}}>
+            <div style={{display:'flex'}}>
+              {['Overview','Analytics','Reports','Settings'].map((t,i)=>(
+                <span key={t} style={{fontFamily:ff,fontSize:13,color:i===0?T.primary:T.textSecondary,fontWeight:i===0?600:400,padding:'14px 16px',borderBottom:i===0?`2px solid ${T.primary}`:'2px solid transparent',cursor:'pointer'}}>{t}</span>
+              ))}
+            </div>
+            <span style={{...btnP,padding:'6px 14px',fontSize:12}}>Export CSV</span>
+          </div>
+          {/* Stat cards */}
+          <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',background:T.border,gap:1}}>
+            {[['Total Revenue','$48,295','+12.5%',true],['Active Users','2,847','+8.1%',true],['Conversion','3.24%','-0.4%',false],['Avg. Session','4m 32s','+22%',true]].map(([l,v,c,up])=>(
+              <div key={l} style={{background:T.surface,padding:'18px 20px'}}>
+                <div style={{fontFamily:ff,fontSize:11,color:T.textSecondary,marginBottom:6}}>{l}</div>
+                <div style={{fontFamily:ff,fontSize:22,fontWeight:700,color:T.textPrimary,marginBottom:4}}>{v}</div>
+                <div style={{fontFamily:ff,fontSize:11,fontWeight:500,color:up?T.success:T.error}}>{c} vs last month</div>
+              </div>
+            ))}
+          </div>
+          {/* Chart */}
+          <div style={{padding:'20px',background:T.surface}}>
+            <div style={{height:130,borderRadius:rad,background:T.background,border:`1px solid ${T.border}`,display:'flex',alignItems:'flex-end',padding:'14px 14px 10px',gap:6,overflow:'hidden',marginBottom:16}}>
+              {[55,72,44,88,66,79,90,58,95,63,84,77].map((h,i)=>(
+                <div key={i} style={{flex:1,minWidth:10,borderRadius:`${rad/3}px ${rad/3}px 0 0`,background:i===8?T.primary:`${T.primary}38`,height:`${h}%`,transition:'all .3s'}}/>
+              ))}
+            </div>
+            {/* Data table */}
+            <div style={{borderRadius:rad,overflow:'hidden',border:`1px solid ${T.border}`}}>
+              <div style={{display:'grid',gridTemplateColumns:'1fr 90px 90px 80px',background:`${T.primary}0a`,borderBottom:`1px solid ${T.border}`}}>
+                {['Page','Views','Users','Rate'].map(h=>(
+                  <div key={h} style={{fontFamily:ff,fontSize:10,fontWeight:700,color:T.textSecondary,padding:'9px 12px',textTransform:'uppercase',letterSpacing:'.06em'}}>{h}</div>
+                ))}
+              </div>
+              {[['/dashboard','12,432','8,221','68%'],['/pricing','8,901','6,102','42%'],['/features','5,234','4,012','31%']].map(([p,v,u,r],i)=>(
+                <div key={i} style={{display:'grid',gridTemplateColumns:'1fr 90px 90px 80px',borderBottom:i<2?`1px solid ${T.border}`:'none'}}>
+                  <div style={{fontFamily:ff,fontSize:13,color:T.primary,padding:'10px 12px'}}>{p}</div>
+                  <div style={{fontFamily:ff,fontSize:13,color:T.textPrimary,padding:'10px 12px'}}>{v}</div>
+                  <div style={{fontFamily:ff,fontSize:13,color:T.textPrimary,padding:'10px 12px'}}>{u}</div>
+                  <div style={{padding:'10px 12px'}}>
+                    <span style={{fontFamily:ff,fontSize:11,color:T.success,background:`${T.success}18`,padding:'3px 9px',borderRadius:999}}>{r}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* FORM */}
+      <section style={sec}>
+        <div style={{maxWidth:500}}>
+          <h2 style={{...h1('28px'),marginBottom:8}}>Contact us</h2>
+          <p style={{...body,fontSize:14,marginBottom:28}}>We respond within 24 hours, usually sooner.</p>
+          <div style={{...card,padding:28}}>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16,marginBottom:16}}>
+              {[['First name','Alex'],['Last name','Morgan']].map(([l,ph])=>(
+                <div key={l}><label style={labelS}>{l}</label><input placeholder={ph} style={inputS} readOnly/></div>
+              ))}
+            </div>
+            <div style={{marginBottom:16}}><label style={labelS}>Email address</label><input placeholder="alex@company.com" style={inputS} readOnly/></div>
+            <div style={{marginBottom:16}}>
+              <label style={labelS}>Category</label>
+              <div style={{position:'relative'}}>
+                <select style={{...inputS,cursor:'pointer',paddingRight:32}}>
+                  <option>General inquiry</option><option>Technical support</option><option>Billing</option>
+                </select>
+                <div style={{position:'absolute',right:12,top:'50%',transform:'translateY(-50%)',pointerEvents:'none',color:T.textSecondary}}>▾</div>
+              </div>
+            </div>
+            <div style={{marginBottom:16}}><label style={labelS}>Message</label><textarea placeholder="Tell us how we can help..." style={{...inputS,minHeight:90,resize:'vertical'}} readOnly/></div>
+            <div style={{display:'flex',gap:16,marginBottom:20,flexWrap:'wrap'}}>
+              {[['I agree to the terms of service',true],['Send me product updates',false]].map(([label,chk],i)=>(
+                <label key={i} style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer'}}>
+                  <div style={{width:16,height:16,borderRadius:4,border:`2px solid ${chk?T.primary:T.border}`,background:chk?T.primary:'transparent',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+                    {chk&&<svg width="9" height="9" fill="none" viewBox="0 0 12 12"><path d="M2 6l3 3 5-5" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+                  </div>
+                  <span style={{fontFamily:ff,fontSize:12,color:T.textSecondary}}>{label}</span>
+                </label>
+              ))}
+            </div>
+            <button style={{...btnP,width:'100%',textAlign:'center',padding:'12px 0'}}>Send Message</button>
+          </div>
+        </div>
+      </section>
+
+      {/* PRICING */}
+      <section style={secAlt}>
+        <div style={{textAlign:'center',marginBottom:44}}>
+          <h2 style={{...h1('34px'),marginBottom:12}}>Simple, honest pricing</h2>
+          <p style={{...body}}>Start free. Upgrade when you're ready to scale.</p>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:20}}>
+          {[
+            {name:'Starter',price:'Free',sub:'Forever',features:['5 projects','Basic components','Email support','Community access'],cta:'Get started',highlight:false},
+            {name:'Pro',price:'$29',sub:'/month',features:['Unlimited projects','All 500+ components','Priority support','Custom themes','Team collaboration','Version history'],cta:'Start free trial',highlight:true},
+            {name:'Enterprise',price:'Custom',sub:'pricing',features:['Everything in Pro','SSO & SAML auth','Dedicated success mgr','SLA guarantee','On-prem option'],cta:'Talk to sales',highlight:false},
+          ].map(({name,price,sub,features,cta,highlight})=>(
+            <div key={name} style={{...card,padding:28,position:'relative',...( highlight?{border:`2px solid ${T.primary}`,boxShadow:`0 0 0 4px ${T.primary}18`}:{})}}>
+              {highlight&&<div style={{position:'absolute',top:-13,left:'50%',transform:'translateX(-50%)',background:T.primary,color:'#fff',fontSize:11,fontWeight:700,padding:'4px 14px',borderRadius:999,fontFamily:ff,whiteSpace:'nowrap'}}>Most Popular</div>}
+              <div style={{fontFamily:ff,fontSize:13,fontWeight:600,color:T.textSecondary,marginBottom:6}}>{name}</div>
+              <div style={{display:'flex',alignItems:'baseline',gap:2,marginBottom:4}}>
+                <span style={{fontFamily:ff,fontSize:34,fontWeight:800,color:T.textPrimary}}>{price}</span>
+                <span style={{fontFamily:ff,fontSize:13,color:T.textSecondary}}>{sub}</span>
+              </div>
+              <div style={{borderTop:`1px solid ${T.border}`,margin:'16px 0'}}/>
+              {features.map(f=>(
+                <div key={f} style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
+                  <svg width="15" height="15" fill="none" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5" stroke={T.success} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                  <span style={{fontFamily:ff,fontSize:13,color:T.textSecondary}}>{f}</span>
+                </div>
+              ))}
+              <div style={{marginTop:20}}>
+                <button style={highlight?{...btnP,width:'100%',textAlign:'center',padding:'11px 0'}:{...btnO,width:'100%',textAlign:'center',padding:'11px 0'}}>{cta}</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* TESTIMONIALS */}
+      <section style={sec}>
+        <div style={{textAlign:'center',marginBottom:44}}>
+          <h2 style={{...h1('34px'),marginBottom:12}}>Trusted by design teams worldwide</h2>
+          <p style={body}>Join 12,000+ designers shipping faster with Prism</p>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:20}}>
+          {[
+            {name:'Sarah Chen',role:'Lead Designer @ Vercel',avatar:'SC',quote:'"Prism transformed how our team manages tokens. We went from hours of manual updates to instant syncs across every component."'},
+            {name:'Marcus Rivera',role:'CTO @ Framer',avatar:'MR',quote:'"The accessibility built into every component is exceptional. We passed our WCAG audit on the first try — that never happens."'},
+            {name:'Aisha Patel',role:'Product Lead @ Linear',avatar:'AP',quote:'"We ship design changes 3× faster. Designers and devs finally speak the same language. Can\'t imagine going back."'},
+          ].map(({name,role,avatar,quote})=>(
+            <div key={name} style={{...card,padding:24}}>
+              <div style={{display:'flex',gap:2,marginBottom:14}}>
+                {[1,2,3,4,5].map(i=>(
+                  <svg key={i} width="14" height="14" fill={T.warning} viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+                ))}
+              </div>
+              <p style={{...body,fontSize:14,marginBottom:18,fontStyle:'italic'}}>{quote}</p>
+              <div style={{display:'flex',alignItems:'center',gap:10}}>
+                <div style={{width:38,height:38,borderRadius:'50%',background:`${T.primary}25`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:ff,fontSize:13,fontWeight:700,color:T.primary,flexShrink:0}}>{avatar}</div>
+                <div>
+                  <div style={{fontFamily:ff,fontSize:13,fontWeight:600,color:T.textPrimary}}>{name}</div>
+                  <div style={{fontFamily:ff,fontSize:11,color:T.textSecondary}}>{role}</div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ALERTS */}
+      <section style={secAlt}>
+        <h2 style={{...h1('28px'),marginBottom:24}}>System Alerts</h2>
+        <div style={{display:'flex',flexDirection:'column',gap:12,maxWidth:580}}>
+          {[
+            {type:'success',color:T.success,icon:'M20 6L9 17l-5-5',title:'Deployment successful',msg:'Your latest changes are live in production. Build time: 34s.'},
+            {type:'warning',color:T.warning,icon:'M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z',title:'Storage limit approaching',msg:"You've used 85% of your storage. Upgrade to Pro for unlimited storage."},
+            {type:'error',color:T.error,icon:'M6 18L18 6M6 6l12 12',title:'Build pipeline failed',msg:'Step 3 of 7 failed. Check the deployment logs for details.'},
+            {type:'info',color:T.primary,icon:'M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z',title:'Version 3.2.0 available',msg:'New features: improved contrast checker, 40 new components, dark mode tokens.'},
+          ].map(({type,color,icon,title,msg})=>(
+            <div key={type} style={{display:'flex',gap:14,padding:'14px 18px',borderRadius:rad,border:`1px solid ${color}30`,background:`${color}0c`}}>
+              <div style={{width:30,height:30,borderRadius:'50%',background:`${color}22`,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+                <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke={color} strokeWidth="2.5"><path strokeLinecap="round" strokeLinejoin="round" d={icon}/></svg>
+              </div>
+              <div>
+                <div style={{fontFamily:ff,fontSize:14,fontWeight:600,color:T.textPrimary,marginBottom:3}}>{title}</div>
+                <div style={{fontFamily:ff,fontSize:13,color:T.textSecondary}}>{msg}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* FOOTER */}
+      <footer style={{background:T.surface,padding:'52px 40px 32px',borderTop:`1px solid ${T.border}`}}>
+        <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr',gap:36,marginBottom:44}}>
+          <div>
+            <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:14}}>
+              <div style={{width:26,height:26,borderRadius:7,background:T.primary,display:'flex',alignItems:'center',justifyContent:'center'}}>
+                <svg width="13" height="13" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="white"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2" stroke="white" strokeWidth="2" strokeLinecap="round"/></svg>
+              </div>
+              <span style={{fontFamily:ff,fontWeight:700,fontSize:15,color:T.textPrimary}}>Prism</span>
+            </div>
+            <p style={{fontFamily:ff,fontSize:13,color:T.textSecondary,lineHeight:1.65,maxWidth:260}}>Design systems for modern teams. Build consistent, beautiful products — without the complexity.</p>
+          </div>
+          {[{h:'Product',links:['Features','Pricing','Changelog','Roadmap','Status']},{h:'Company',links:['About','Blog','Careers','Press','Contact']},{h:'Legal',links:['Privacy','Terms','Cookies','Security','DPA']}].map(({h,links})=>(
+            <div key={h}>
+              <div style={{fontFamily:ff,fontSize:11,fontWeight:700,color:T.textPrimary,marginBottom:14,textTransform:'uppercase',letterSpacing:'.06em'}}>{h}</div>
+              {links.map(l=><div key={l} style={{fontFamily:ff,fontSize:13,color:T.textSecondary,marginBottom:9,cursor:'pointer'}}>{l}</div>)}
+            </div>
+          ))}
+        </div>
+        <div style={{borderTop:`1px solid ${T.border}`,paddingTop:24,display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12}}>
+          <span style={{fontFamily:ff,fontSize:12,color:T.textSecondary}}>© 2025 Prism, Inc. All rights reserved.</span>
+          <div style={{display:'flex',gap:20}}>
+            {['Twitter/X','GitHub','Discord','LinkedIn'].map(s=>(
+              <span key={s} style={{fontFamily:ff,fontSize:12,color:T.textSecondary,cursor:'pointer'}}>{s}</span>
+            ))}
+          </div>
+        </div>
+      </footer>
+
+    </div>
+  );
+}
+
+// ─── RIGHT SIDEBAR ────────────────────────────────────────────────────────────
+
+function RightSidebar({ theme: T }) {
+  const checks = [
+    {label:'Body on Background',    fg:T.textPrimary,  bg:T.background},
+    {label:'Muted on Background',   fg:T.textSecondary,bg:T.background},
+    {label:'Body on Surface',       fg:T.textPrimary,  bg:T.surface},
+    {label:'Muted on Surface',      fg:T.textSecondary,bg:T.surface},
+    {label:'White on Primary',      fg:'#ffffff',      bg:T.primary},
+    {label:'Primary on Background', fg:T.primary,      bg:T.background},
+    {label:'White on Success',      fg:'#ffffff',      bg:T.success},
+    {label:'White on Error',        fg:'#ffffff',      bg:T.error},
+    {label:'Dark on Warning',       fg:'#111827',      bg:T.warning},
+    {label:'White on Secondary',    fg:'#ffffff',      bg:T.secondary},
+  ];
+
+  const ratios = checks.map(c=>({...c,ratio:contrast(c.fg,c.bg)}));
+  const passAA = ratios.filter(c=>c.ratio>=4.5).length;
+  const passAAA= ratios.filter(c=>c.ratio>=7).length;
+  const score  = Math.round((passAA/checks.length)*100);
+
+  const [ph,ps,pl]=hexToHsl(T.primary);
+  const [ah]=hexToHsl(T.accent);
+  const diff=Math.abs(ph-ah);
+  const harmony=diff>150&&diff<210?'Complementary':diff>100?'Analogous':'Split Comp.';
+
+  const barCol = score>=75?'linear-gradient(90deg,#16a34a,#4ade80)':score>=50?'linear-gradient(90deg,#d97706,#fbbf24)':'linear-gradient(90deg,#dc2626,#f87171)';
+  const barLbl = score>=75?'#4ade80':score>=50?'#fbbf24':'#f87171';
+
+  return (
+    <div style={{width:250,flexShrink:0,background:'#0b0e17',borderLeft:'1px solid #111827',display:'flex',flexDirection:'column',height:'100%',overflowY:'auto'}}>
+
+      <div style={{padding:'14px 16px',borderBottom:'1px solid #111827',flexShrink:0}}>
+        <div style={{fontSize:13,fontWeight:700,color:'#f1f5f9'}}>Accessibility</div>
+        <div style={{fontSize:10,color:'#334155',marginTop:2}}>WCAG 2.1 Live Analysis</div>
+      </div>
+
+      {/* Score */}
+      <div style={{padding:'14px 14px',borderBottom:'1px solid #111827'}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}>
+          <span style={{fontSize:11,color:'#64748b'}}>AA Pass Rate</span>
+          <span style={{fontSize:11,fontWeight:700,color:barLbl}}>{score}% {score>=75?'Good':score>=50?'Fair':'Poor'}</span>
+        </div>
+        <div style={{height:5,background:'#111827',borderRadius:4,overflow:'hidden',marginBottom:6}}>
+          <div style={{height:'100%',width:score+'%',background:barCol,borderRadius:4,transition:'width .5s ease'}}/>
+        </div>
+        <div style={{display:'flex',justifyContent:'space-between',fontSize:10,color:'#334155'}}>
+          <span>AA: {passAA}/{checks.length}</span>
+          <span>AAA: {passAAA}/{checks.length}</span>
+        </div>
+      </div>
+
+      {/* Contrast checks */}
+      <div style={{padding:'12px 14px',borderBottom:'1px solid #111827'}}>
+        <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#1e293b',marginBottom:10}}>Contrast Ratios</div>
+        {ratios.map(({label,fg,bg,ratio})=>{
+          const r=wcag(ratio);
+          return (
+            <div key={label} style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}>
+              <div style={{width:20,height:20,borderRadius:4,background:bg,flexShrink:0,border:`2px solid ${fg}`,overflow:'hidden'}}>
+                <div style={{height:'45%',background:fg,width:'100%'}}/>
+              </div>
+              <span style={{fontSize:10,color:'#64748b',flex:1,lineHeight:1.2,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{label}</span>
+              <span style={{fontSize:10,color:'#475569',fontFamily:'monospace',flexShrink:0}}>{ratio}</span>
+              <span style={{fontSize:9,fontWeight:700,padding:'2px 6px',borderRadius:4,flexShrink:0,background:`${ratingCol(r)}22`,color:ratingCol(r)}}>{r}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Typography */}
+      <div style={{padding:'12px 14px',borderBottom:'1px solid #111827'}}>
+        <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#1e293b',marginBottom:10}}>Typography</div>
+        {[['Font',T.font],['Radius',T.radius+'px'],['Primary hue',ph+'°'],['Saturation',ps+'%'],['Lightness',pl+'%']].map(([k,v])=>(
+          <div key={k} style={{display:'flex',justifyContent:'space-between',marginBottom:7}}>
+            <span style={{fontSize:10,color:'#64748b'}}>{k}</span>
+            <span style={{fontSize:10,color:'#94a3b8',fontFamily:'monospace'}}>{v}</span>
+          </div>
+        ))}
+        {[['H1','48px',100],['H2','34px',71],['H3','22px',46],['Body','15px',31],['Small','12px',25]].map(([t,s,w])=>(
+          <div key={t} style={{display:'flex',alignItems:'center',gap:8,marginBottom:5}}>
+            <span style={{fontSize:9,color:'#334155',width:24}}>{t}</span>
+            <div style={{flex:1,height:3,borderRadius:2,background:`${T.primary}35`,overflow:'hidden'}}>
+              <div style={{height:'100%',width:w+'%',background:T.primary,borderRadius:2}}/>
+            </div>
+            <span style={{fontSize:9,color:'#475569',fontFamily:'monospace',width:28,textAlign:'right'}}>{s}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Color harmony */}
+      <div style={{padding:'12px 14px',borderBottom:'1px solid #111827'}}>
+        <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#1e293b',marginBottom:10}}>Color Harmony</div>
+        <div style={{display:'flex',gap:4,marginBottom:10,flexWrap:'wrap'}}>
+          {[T.primary,T.secondary,T.accent,T.success,T.warning,T.error,T.textPrimary,T.textSecondary].map((c,i)=>(
+            <div key={i} title={c} style={{width:22,height:22,borderRadius:5,background:c,border:'1px solid rgba(255,255,255,.06)'}}/>
+          ))}
+        </div>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}>
+          <span style={{fontSize:10,color:'#64748b'}}>Harmony type</span>
+          <span style={{fontSize:10,color:'#818cf8',fontWeight:500}}>{harmony}</span>
+        </div>
+        <div style={{display:'flex',justifyContent:'space-between'}}>
+          <span style={{fontSize:10,color:'#64748b'}}>Hue spread</span>
+          <span style={{fontSize:10,color:'#94a3b8',fontFamily:'monospace'}}>{diff}°</span>
+        </div>
+      </div>
+
+      {/* Palette grid */}
+      <div style={{padding:'12px 14px'}}>
+        <div style={{fontSize:9,letterSpacing:'.1em',textTransform:'uppercase',color:'#1e293b',marginBottom:10}}>Full Palette</div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:5}}>
+          {[['Pri',T.primary],['Sec',T.secondary],['Acc',T.accent],['BG',T.background],['Surf',T.surface],['Brd',T.border],['OK',T.success],['Warn',T.warning],['Err',T.error],['T1',T.textPrimary],['T2',T.textSecondary]].map(([l,c])=>(
+            <div key={l} title={`${l}: ${c}`} style={{cursor:'pointer'}}>
+              <div style={{height:26,borderRadius:5,background:c,border:'1px solid rgba(255,255,255,.07)'}}/>
+              <div style={{fontSize:8,color:'#334155',textAlign:'center',marginTop:2,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{l}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+// ─── TOAST ────────────────────────────────────────────────────────────────────
+
+function Toast({ msg }) {
+  return (
+    <div className="fade-up" style={{position:'fixed',bottom:24,left:'50%',transform:'translateX(-50%)',background:'#0f172a',border:'1px solid #1e293b',color:'#e2e8f0',fontSize:12,fontWeight:500,padding:'10px 18px',borderRadius:999,zIndex:9999,display:'flex',alignItems:'center',gap:8,boxShadow:'0 8px 32px rgba(0,0,0,.5)',fontFamily:"'Space Grotesk',sans-serif",whiteSpace:'nowrap'}}>
+      <div style={{width:6,height:6,borderRadius:'50%',background:'#4ade80'}}/>
+      {msg}
+    </div>
+  );
+}
+
+// ─── APP ──────────────────────────────────────────────────────────────────────
+
+function App() {
+  const [theme, setTheme]           = useState({...PRESETS.Default});
+  const [colorBlind, setColorBlind] = useState(null);
+  const [savedThemes, setSavedThemes] = useState([]);
+  const [toastMsg, setToastMsg]     = useState(null);
+  const [imageTheme, setImageTheme] = useState('Abstract');
+  const timerRef = useRef(null);
+
+  useEffect(()=>{ applyVars(theme); }, []);
+
+  function showToast(msg) {
+    if(timerRef.current) clearTimeout(timerRef.current);
+    setToastMsg(msg);
+    timerRef.current = setTimeout(()=>setToastMsg(null), 2600);
+  }
+
+  const presetName = Object.entries(PRESETS).find(([,v])=>v.primary===theme.primary&&v.background===theme.background)?.[0]||'Custom';
+
+  return (
+    <div style={{display:'flex',height:'100vh',overflow:'hidden',fontFamily:"'Space Grotesk',sans-serif",background:'#080b12'}}>
+
+      <LeftSidebar
+        theme={theme} setTheme={setTheme}
+        colorBlind={colorBlind} setColorBlind={setColorBlind}
+        savedThemes={savedThemes} setSavedThemes={setSavedThemes}
+        showToast={showToast}
+      />
+
+      {/* Center panel */}
+      <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',minWidth:0}}>
+        {/* Browser chrome */}
+        <div style={{height:42,background:'#0b0e17',borderBottom:'1px solid #111827',display:'flex',alignItems:'center',justifyContent:'space-between',padding:'0 16px',flexShrink:0}}>
+          <div style={{display:'flex',alignItems:'center',gap:6}}>
+            <div style={{width:10,height:10,borderRadius:'50%',background:'#ef4444',opacity:.8}}/>
+            <div style={{width:10,height:10,borderRadius:'50%',background:'#f59e0b',opacity:.8}}/>
+            <div style={{width:10,height:10,borderRadius:'50%',background:'#22c55e',opacity:.8}}/>
+            <div style={{marginLeft:10,background:'#111827',border:'1px solid #1e293b',borderRadius:6,padding:'3px 14px',fontSize:11,color:'#475569',display:'flex',alignItems:'center',gap:6}}>
+              <svg width="9" height="9" fill="none" viewBox="0 0 24 24" stroke="#475569" strokeWidth="2"><path strokeLinecap="round" d="M12 2a10 10 0 100 20 10 10 0 000-20z"/><path strokeLinecap="round" d="M12 6v6l4 2"/></svg>
+              prism.design/preview
+            </div>
+          </div>
+          <div style={{display:'flex',alignItems:'center',gap:8}}>
+            {colorBlind&&<span style={{fontSize:10,color:'#f59e0b',background:'rgba(245,158,11,.1)',border:'1px solid rgba(245,158,11,.2)',borderRadius:999,padding:'3px 10px',fontFamily:"'Space Grotesk',sans-serif",textTransform:'capitalize'}}>{colorBlind}</span>}
+            <span style={{fontSize:11,color:'#334155'}}>Theme: <span style={{color:'#64748b'}}>{presetName}</span></span>
+          </div>
+        </div>
+        <PreviewPane theme={theme} colorBlind={colorBlind} imageTheme={imageTheme} setImageTheme={setImageTheme}/>
+      </div>
+
+      <RightSidebar theme={theme}/>
+
+      {toastMsg&&<Toast msg={toastMsg}/>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
